@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flow – Profile Picture</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Khmer+OS+Siemreap&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+        body { display:flex; align-items:center; justify-content:center; min-height:100vh; background:var(--gray-50); font-family:var(--font); margin:0; }
+        .flow-card { background:#fff; border-radius:var(--radius); box-shadow:var(--shadow-lg); padding:32px; max-width:420px; width:100%; text-align:center; }
+        .flow-card h2 { font-size:1.1rem; font-weight:700; margin-bottom:4px; }
+        .flow-card p { font-size:0.85rem; color:var(--gray-500); margin-bottom:20px; }
+        .flow-avatar { width:120px; height:120px; border-radius:50%; background:var(--primary); color:#fff; display:flex; align-items:center; justify-content:center; font-size:3rem; margin:0 auto 16px; background-size:cover; background-position:center; overflow:hidden; }
+        .flow-avatar img { width:100%; height:100%; object-fit:cover; border-radius:50%; }
+        .flow-actions { display:flex; flex-direction:column; gap:10px; }
+        .flow-actions .btn { width:100%; justify-content:center; }
+        #profileUploadStatus { font-size:0.82rem; color:var(--gray-500); margin-top:10px; min-height:18px; }
+    </style>
+</head>
+<body>
+    <div class="flow-card" id="flowCard">
+        <div class="flow-avatar" id="flowAvatar">
+            <span id="flowAvatarInitial">A</span>
+        </div>
+        <h2>Profile Picture</h2>
+        <p>Upload or update your profile picture. Images are uploaded directly to Cloudinary.</p>
+        <div class="flow-actions">
+            <input type="file" id="flowProfilePhotoInput" accept="image/png, image/jpeg, image/jpg" style="display:none;" />
+            <label for="flowProfilePhotoInput" class="btn btn-primary"><i class="fas fa-cloud-upload-alt"></i> Choose Image</label>
+            <button class="btn btn-outline" id="flowRemovePhotoBtn" style="display:none;"><i class="fas fa-trash"></i> Remove</button>
+        </div>
+        <div id="profileUploadStatus"></div>
+    </div>
+    <script>
+        var CLOUDINARY_CLOUD_NAME = 'vvb6yn0s';
+        var CLOUDINARY_PRESET = 'mpwt_unsigned';
+        var BACKEND_URL = 'http://localhost:3000/';
+        var APP_API_KEY = 'myicddepartment';
+        var currentUser = null;
+
+        var $ = function(id) { return document.getElementById(id); };
+
+        function jsonResponse(payload) {
+            return { success: payload.success || false, message: payload.message || '', error: payload.error || '', user: payload.user || null, profilePictureUrl: payload.profilePictureUrl || '' };
+        }
+
+        async function uploadProfilePictureToCloudinary(file) {
+            if (!file) return jsonResponse({ error: 'No file selected' });
+            if (!CLOUDINARY_CLOUD_NAME || CLOUDINARY_CLOUD_NAME === 'vvb6yn0s') {
+                return jsonResponse({ error: 'Cloudinary configuration missing. Set CLOUDINARY_CLOUD_NAME in script.js.' });
+            }
+            if (!CLOUDINARY_PRESET || CLOUDINARY_PRESET === 'mpwt_unsigned') {
+                return jsonResponse({ error: 'Cloudinary preset configuration missing. Set CLOUDINARY_PRESET in script.js.' });
+            }
+            var formData = new FormData();
+            formData.append('file', file);
+            formData.append('upload_preset', CLOUDINARY_PRESET);
+            var statusEl = $('profileUploadStatus');
+            if (statusEl) statusEl.textContent = 'Uploading to Cloudinary...';
+            try {
+                var response = await fetch('https://api.cloudinary.com/v1_1/' + CLOUDINARY_CLOUD_NAME + '/image/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                if (!response.ok) {
+                    var errBody = await response.text();
+                    return jsonResponse({ error: 'Cloudinary upload failed: ' + errBody });
+                }
+                var result = await response.json();
+                if (result && result.secure_url) {
+                    return jsonResponse({ success: true, profilePictureUrl: result.secure_url });
+                }
+                return jsonResponse({ error: 'Cloudinary upload succeeded but no URL returned' });
+            } catch (err) {
+                return jsonResponse({ error: 'Cloudinary upload error: ' + String(err) });
+            }
+        }
+
+        async function saveProfilePictureUrl(email, url) {
+            try {
+                var res = await fetch(BACKEND_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: JSON.stringify({ action: 'updateProfilePictureUrl', email: email, profilePictureUrl: url, appKey: APP_API_KEY })
+                });
+                var data = await res.json();
+                return data;
+            } catch (e) {
+                return jsonResponse({ error: 'Network error: ' + String(e) });
+            }
+        }
+
+        function setFlowAvatar(url) {
+            var avatar = $('flowAvatar');
+            var initial = $('flowAvatarInitial');
+            if (!avatar) return;
+            if (url) {
+                avatar.innerHTML = '<img src="' + url + '" alt="Profile" onerror="this.style.display=\'none\';" />';
+            } else {
+                avatar.innerHTML = '';
+                if (initial) { var u = currentUser ? (currentUser.name || currentUser.email || 'A') : 'A'; initial.textContent = u.charAt(0).toUpperCase(); avatar.appendChild(initial); }
+            }
+        }
+
+        if ($('flowProfilePhotoInput')) {
+            $('flowProfilePhotoInput').addEventListener('change', async function(event) {
+                var file = event.target.files && event.target.files[0];
+                if (!file) return;
+                if (!file.type || !file.type.startsWith('image/')) {
+                    var s = $('profileUploadStatus'); if (s) s.textContent = 'Please choose a valid image file.';
+                    $('flowProfilePhotoInput').value = '';
+                    return;
+                }
+                var reader = new FileReader();
+                reader.onload = function(e) { setFlowAvatar(e.target.result); };
+                reader.readAsDataURL(file);
+                var result = await uploadProfilePictureToCloudinary(file);
+                var s = $('profileUploadStatus');
+                if (result && result.success && result.profilePictureUrl) {
+                    if (s) s.textContent = 'Saving to server...';
+                    var gasResult = await saveProfilePictureUrl('user@example.com', result.profilePictureUrl);
+                    if (gasResult && gasResult.success) {
+                        if (s) s.textContent = 'Profile picture updated successfully!';
+                        if (s) s.style.color = 'var(--success)';
+                    } else {
+                        if (s) s.textContent = 'Uploaded to Cloudinary but failed to save URL: ' + (gasResult && gasResult.error ? gasResult.error : 'Unknown error');
+                        if (s) s.style.color = 'var(--warning)';
+                    }
+                } else {
+                    if (s) s.textContent = 'Upload failed: ' + (result && result.error ? result.error : 'Unknown error');
+                    if (s) s.style.color = 'var(--danger)';
+                }
+                $('flowProfilePhotoInput').value = '';
+            });
+        }
+
+        if ($('flowRemovePhotoBtn')) {
+            $('flowRemovePhotoBtn').addEventListener('click', function() {
+                setFlowAvatar(null);
+                var s = $('profileUploadStatus'); if (s) { s.textContent = ''; s.style.color = ''; }
+            });
+        }
+    </script>
+</body>
+</html>
